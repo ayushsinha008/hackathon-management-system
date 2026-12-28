@@ -264,3 +264,55 @@ Realtime    WebSocket: live counters, break alerts, announcements
 3. **Investigator module:** assignments, scoring forms, leaderboard
 4. **Notifications:** custom broadcast, scheduling, templates, push
 5. **Polish:** submissions portal, reports/export, offline scanner, audit viewer
+
+---
+
+## 10. Free-Tier Deployment (max ~1,500 users)
+
+**Constraint: ₹0 budget, up to 1,500 people** (participants + volunteers +
+investigators + admins). The whole system is designed to run on free tiers.
+
+### Capacity estimate
+- 1,500 users, peak concurrency ~300–500 (check-in rush, round announcements)
+- QR scans: ~1,500 check-ins + food/swag scans ≈ 5,000 scans/day — trivial load
+- Database size: well under 500 MB (users, teams, scores, logs)
+- Notifications: in-app/web push is free; avoid SMS (paid) — use push + email
+
+### Free stack (all ₹0)
+| Layer | Free service | Free limit | Enough for 1,500? |
+|---|---|---|---|
+| Frontend + API | Vercel Hobby | 100 GB bandwidth/mo | ✅ |
+| Backend (if separate) | Render / Railway free* | sleeps when idle | ⚠️ use Vercel API routes instead to avoid cold starts |
+| Database | Supabase Free (Postgres) | 500 MB, 50k monthly auth users | ✅ |
+| Auth | Supabase Auth | 50,000 MAU | ✅ |
+| Realtime | Supabase Realtime | 200 concurrent connections | ⚠️ see note below |
+| Cache/Queue | Upstash Redis Free | 10k commands/day | ✅ for break timers |
+| Storage | Supabase Storage / Cloudinary Free | 1 GB / 25 GB bandwidth | ✅ |
+| Email | Resend Free | 3,000 emails/mo (100/day) | ⚠️ only important mails |
+| Push | Web Push (VAPID) | Unlimited | ✅ |
+| Cron/timers | Vercel Cron / Upstash QStash Free | limited schedules | ✅ |
+
+\* Free tiers change often — verify limits before the event.
+
+### Design choices to stay free at 1,500 users
+- **One Next.js app** (frontend + API routes on Vercel) — no separate
+  always-on server to pay for. Modular monolith modules become API route groups.
+- **Break timers without a queue server:** store `break_started_at` +
+  `break_budget_minutes` in DB; a 1-minute cron (Vercel Cron / QStash)
+  checks who crossed 1h45 / 2h00 and sends alerts. No Redis needed if
+  cron is enough; Upstash free covers it either way.
+- **Realtime within 200 connections:** live dashboard + alerts go to
+  admins/volunteers only (~100–150 people). Participants get updates via
+  push notifications + page refresh/polling every 30s — no socket needed.
+- **Notifications:** web push (free, unlimited) as primary; email only for
+  registration confirmation and results (stay under 100/day); no SMS/WhatsApp.
+- **QR check-in:** stateless signed tokens verified in API route — no
+  extra infra; scans are short requests, Vercel free handles the rush.
+- **Images:** compress uploads client-side before storage to stay in 1 GB.
+- **Keep-alive:** ping the app every few minutes during event days so
+  free services don't sleep mid-hackathon.
+
+### When to upgrade (only if it outgrows free)
+- >200 staff needing live sockets, or >500 MB data → Supabase Pro ($25/mo)
+- Mass email >100/day → Resend paid or Amazon SES
+- Until then: **total cost ₹0 for 1,500 users.**
