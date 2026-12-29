@@ -5,10 +5,12 @@ registration and teams, signed QR check-in, volunteer duty and 2-hour break
 control, investigator/judge scoring, room allocation, custom notifications,
 help desk, submissions, reports and audit history.
 
-**Status:** architecture + reference core. The database schema, Row Level
-Security rules, core algorithms, API routes for scan sync/notifications/jobs,
-and automated tests are in this repository. Role screens are the next build
-phase; this README does not claim they are finished.
+**Status:** architecture + reference core + role-screen demo. The database
+schema, Row Level Security rules, core algorithms, API routes for scan
+sync/notifications/jobs, automated tests, and participant, volunteer,
+investigator, admin and login screens are in this repository. Screens use demo
+data until a Supabase project is connected; this README does not claim a live
+event deployment is already configured.
 
 ## Architecture
 
@@ -49,6 +51,8 @@ The important design choice is where rules live: **Postgres enforces them**.
 Changing the frontend or calling the API directly cannot bypass role checks,
 checkpoint scope, duplicate meal claims, room capacity, score assignment or
 break-budget rules.
+
+Architecture diagram: https://gitdiagram.com/ayushsinha008/hackathon-management-system
 
 Full design: [ARCHITECTURE.md](ARCHITECTURE.md) ·
 [Free-tier capacity](docs/free-tier-capacity.md) ·
@@ -128,7 +132,8 @@ Numbers, sources and failure limits: [docs/free-tier-capacity.md](docs/free-tier
 ## Repository structure
 
 ```text
-app/                 Next.js entry point and API routes
+app/                 Next.js role screens and API routes
+components/          Shared shell and demo data
 modules/             Pure core logic, independent of the UI
 lib/supabase/        Caller-scoped and job-only Supabase clients
 supabase/migrations/ Schema, RLS, RPC rules, jobs and cron template
@@ -156,8 +161,8 @@ by registering someone else's email.
 
 ## Roadmap
 
-1. Role screens: participant, scanner, investigator/judge and admin.
+1. Connect role screens to a live Supabase project and real Auth sessions.
 2. Registration import UI, team invites and pass issuance screens.
-3. Push subscription UI and notification composer.
+3. Camera QR decoding and push subscription flow.
 4. Reports/export screens and certificate generation.
 5. Staging load test, venue Wi-Fi rehearsal, backup/restore rehearsal.
