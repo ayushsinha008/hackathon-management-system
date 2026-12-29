@@ -1,0 +1,24 @@
+-- Enable Supabase Cron (pg_cron) and pg_net in the dashboard first.
+-- Store the deployed app URL and JOB_TICK_SECRET in Supabase Vault; never put
+-- the secret in this repository. Then schedule the job endpoint every minute:
+--
+-- select cron.schedule(
+--   'hackathon-minute-jobs',
+--   '* * * * *',
+--   $$
+--   select net.http_post(
+--     url := (select decrypted_secret from vault.decrypted_secrets where name = 'app_url')
+--            || '/api/jobs/tick',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'Authorization', 'Bearer ' ||
+--         (select decrypted_secret from vault.decrypted_secrets where name = 'job_tick_secret')
+--     ),
+--     body := '{}'::jsonb
+--   );
+--   $$
+-- );
+--
+-- Vercel Hobby cron is not used for this: it cannot run every minute.
+-- The tick is idempotent and the outbox uses SKIP LOCKED, so a duplicate or
+-- overlapping tick does not send the same alert twice.

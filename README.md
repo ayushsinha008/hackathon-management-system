@@ -1,98 +1,163 @@
 # Hackathon Management System
 
-A complete, **free-to-run** platform to manage a hackathon end to end —
-built for up to **1,500 people** (participants, volunteers, investigators,
-judges and admins) at **₹0 infrastructure cost**.
+A free-to-run hackathon operations platform for up to **1,500 people**:
+registration and teams, signed QR check-in, volunteer duty and 2-hour break
+control, investigator/judge scoring, room allocation, custom notifications,
+help desk, submissions, reports and audit history.
 
-## Features
-
-- **QR Check-In** — every participant gets a signed QR code; volunteers scan
-  at gates for entry, food and swag. Duplicate scans are blocked and live
-  counters show how many people are inside.
-- **Volunteer Management** — duty roster, shifts and zones, with a
-  **2-hour total break rule**: live break timer, warning at 1h45m, and an
-  over-time notification to the volunteer *and* their admin at 2h00m.
-  Admins can approve extra break time.
-- **Investigator Team (Number-Giving)** — investigators are assigned teams
-  per round and submit criteria-wise scores with remarks; a live leaderboard
-  is computed from investigator and judge scores.
-- **Access Control (RBAC)** — Admin, Volunteer, Investigator, Judge, Mentor
-  and Participant roles. Admins control exactly who can access what,
-  per role or per individual user, with a full audit log.
-- **Team Management** — create teams, invite members, join requests with
-  leader approval, team-size limits, and admin tools to move or merge members.
-- **Custom Notifications** — broadcast to everyone, a single team, a zone,
-  a shift, or one user. Scheduled announcements and automatic alerts
-  (break warnings, round start/end, invites).
-- **Schedule, Rounds & Submissions** — event timeline, GitHub/demo submission
-  portal with deadline lock, announcements feed.
-- **Admin Dashboard & Reports** — live stats, attendance, volunteer hours,
-  score sheets and exports.
+**Status:** architecture + reference core. The database schema, Row Level
+Security rules, core algorithms, API routes for scan sync/notifications/jobs,
+and automated tests are in this repository. Role screens are the next build
+phase; this README does not claim they are finished.
 
 ## Architecture
 
-Full system architecture, data model, API overview and the free-tier
-deployment plan: **[ARCHITECTURE.md](ARCHITECTURE.md)**
-
-Architecture diagram: https://gitdiagram.com/ayushsinha008/hackathon-management-system
+One deployable Next.js PWA, one Supabase Postgres database, and Postgres itself
+as the job queue. No separate backend, Redis server, Socket.IO server or paid
+worker is required for the stated scale.
 
 ```mermaid
-flowchart LR
-    subgraph Clients
-        P[Participant PWA]
-        V[Volunteer QR Scanner]
-        I[Investigator App]
-        A[Admin Dashboard]
-    end
-    subgraph Platform["Next.js on Vercel (free)"]
-        API[API Routes + RBAC]
-        CRON[Cron - Break Timers]
-        PUSH[Web Push Notifications]
-    end
-    subgraph Data["Supabase (free)"]
-        DB[(PostgreSQL)]
-        AUTH[Auth]
-        RT[Realtime]
-        ST[Storage]
-    end
-    P & V & I & A --> API
-    API --> DB & AUTH & ST
-    RT --> A & V
-    CRON --> DB
-    CRON --> PUSH
-    API --> PUSH
+flowchart TB
+  P["Participant PWA<br/>pass, team, schedule, submission"]
+  V["Volunteer scanner<br/>offline QR queue"]
+  I["Investigator / judge<br/>assigned teams only"]
+  A["Admin dashboard<br/>people, rooms, alerts, reports"]
+  APP["Next.js on Vercel Hobby<br/>screens + thin API routes"]
+  CORE["Core modules<br/>permissions, breaks, rooms, scoring,<br/>notifications, passes, offline queue"]
+  subgraph SUPA["Supabase Free"]
+    AUTH["Auth"]
+    DB[("Postgres<br/>RLS + constraints + RPC rules")]
+    OUTBOX["Outbox jobs<br/>SKIP LOCKED, retries, dedupe"]
+    CRON["pg_cron every minute<br/>break, duty and schedule checks"]
+    RT["Realtime for staff only<br/>max 150 planned connections"]
+  end
+  PUSH["Web Push<br/>in-app copy always stored first"]
+  P & V & I & A --> APP
+  APP --> CORE
+  APP --> AUTH
+  APP --> DB
+  DB --> OUTBOX
+  CRON --> DB
+  CRON -->|"signed tick"| APP
+  APP --> PUSH
+  DB --> RT
+  RT --> A
+  RT --> V
 ```
 
-## Tech Stack (all free tier)
+The important design choice is where rules live: **Postgres enforces them**.
+Changing the frontend or calling the API directly cannot bypass role checks,
+checkpoint scope, duplicate meal claims, room capacity, score assignment or
+break-budget rules.
 
-| Layer | Service |
+Full design: [ARCHITECTURE.md](ARCHITECTURE.md) ·
+[Free-tier capacity](docs/free-tier-capacity.md) ·
+[Security and blind spots](docs/security-and-blind-spots.md) ·
+[Event-day runbook](docs/event-day-runbook.md)
+
+## What is implemented here
+
+| Area | In this repo |
 |---|---|
-| Frontend + API | Next.js (React) + Tailwind CSS, PWA — Vercel Hobby |
-| Database + Auth + Realtime + Storage | Supabase Free |
-| QR scanning | html5-qrcode (browser camera, no separate app) |
-| Notifications | Web Push (VAPID) + Resend email |
-| Timers / cron | Vercel Cron |
-| Cache / queue (optional) | Upstash Redis Free |
-
-Designed to stay within free limits at 1,500 users — see
-[ARCHITECTURE.md §10](ARCHITECTURE.md#10-free-tier-deployment-max-1500-users)
-for capacity math and the design choices that keep it free.
+| Access control | Roles, permission bundles, per-user grant/deny overrides with expiry, gate/zone/room/team/round scope |
+| QR check-in | ECDSA P-256 signed passes, offline verification, device queue, batch sync, idempotent database RPC |
+| Volunteer breaks | Split breaks share one 120-minute budget, warning at 15 minutes left, overtime alert, 15-minute escalation, approved extra time |
+| Teams and rooms | Team model, best-fit-decreasing room allocation, accessible-room preservation, transactional capacity recheck |
+| Scoring | Investigator and judge panels, assigned teams only, weighted criteria, conflict guard, locked scores, hidden-until-published leaderboard |
+| Notifications | Custom audience by role/team/zone/shift/user/check-in/break state, recipient snapshot, scheduling, emergency flag, outbox delivery |
+| Jobs | Postgres outbox with dedupe keys, bounded claims, retry backoff and dead-letter state |
+| Safety | Help tickets with emergency priority, audit log, append-only history through the app |
+| Tests | Unit tests plus database tests that run the real migrations in in-memory Postgres |
 
 ## Roles
 
 | Role | Access |
 |---|---|
-| Super Admin | Everything, including roles, permissions and settings |
-| Admin | Participants, teams, volunteers, notifications, reports |
-| Volunteer | QR check-in, attendance, own duty/break status |
-| Investigator | Assigned teams only, submit scores and remarks |
-| Judge | Score assigned teams in judging rounds |
-| Participant | Own profile, own team, schedule, announcements |
+| Super Admin | Everything, including permission overrides and event settings |
+| Admin | People, teams, rooms, volunteers, notifications, reports, audit view |
+| Volunteer | Scan only at assigned gates/zones; see own duty and break status |
+| Investigator | Score only assigned teams in assigned rounds |
+| Judge | Score only assigned teams; separate panel weight from investigators |
+| Mentor | Assigned-team support in the screen phase |
+| Participant | Own profile, own team, schedule, announcements, submission |
+
+Permission and scope are separate. `checkin:scan` says a volunteer may scan;
+a scope assignment says **where**. A temporary grant can expire automatically,
+and a live deny override beats both the role bundle and a grant.
+
+## Main flows
+
+**QR entry:** the participant shows a signed pass. The scanner verifies the
+signature offline with a cached public key, stores the scan in IndexedDB with a
+device-generated UUID, and syncs batches of up to 100. Postgres accepts each
+scan once; retries return `duplicate` instead of creating another record.
+
+**Volunteer break:** breaks can be split, but all sessions share the same
+120-minute budget. At 15 minutes remaining the volunteer is warned. At zero,
+the volunteer and reporting manager are alerted. Fifteen minutes later, admins
+are escalated to. Extra time needs an approved allowance with a reason.
+
+**Custom notification:** an admin selects role, team, zone, shift, individual,
+checked-in or on-break filters. The database resolves and stores the recipient
+snapshot in the same transaction, then queues delivery through the outbox.
+Changing a team later does not rewrite who was meant to receive the message.
+
+**Scoring:** investigators and judges only see assigned teams. Scores are
+weighted by criteria, averaged within each panel first, and locked on submit.
+The leaderboard stays hidden until an admin publishes it.
+
+## Free-tier design
+
+The design target is **₹0 for 1,500 people**, with the limits treated as
+architecture constraints rather than marketing claims:
+
+- Supabase Realtime is used for staff only (planned maximum 150 connections),
+  because the Free plan allows 200 concurrent connections. Participants use
+  stored notifications, Web Push and jittered polling.
+- Vercel Hobby cron is **not** used for minute jobs because Hobby cron runs at
+  most once per day. Supabase `pg_cron` runs the minute check inside Postgres.
+- No Redis or external queue: the Postgres outbox is enough for this scale.
+- Login is completed before event day and OTP/magic-link login is avoided,
+  because campus Wi-Fi can put everyone behind one IP address and Supabase's
+  built-in email sender is limited to 2 emails per hour.
+- Participants do not need a live socket for a countdown. The server sends end
+  times once; phones count down locally.
+
+Numbers, sources and failure limits: [docs/free-tier-capacity.md](docs/free-tier-capacity.md).
+
+## Repository structure
+
+```text
+app/                 Next.js entry point and API routes
+modules/             Pure core logic, independent of the UI
+lib/supabase/        Caller-scoped and job-only Supabase clients
+supabase/migrations/ Schema, RLS, RPC rules, jobs and cron template
+tests/unit/          Permission, break, room, scoring, audience, pass tests
+tests/database/      Real migrations tested in in-memory Postgres
+tests/load/          k6 staging scenario for scanners and polling
+docs/                Capacity, security and event-day operations
+```
+
+## Run and test
+
+```bash
+npm install
+cp .env.example .env.local
+npm test
+npm run typecheck
+npm run dev
+```
+
+Database setup: create a Supabase project, apply
+`supabase/migrations/0001` to `0004`, enable Cron and pg_net, then follow the
+Vault-based schedule template in `0005_schedule_jobs.sql`. Keep email
+confirmation or Google sign-in enabled so imported profiles cannot be claimed
+by registering someone else's email.
 
 ## Roadmap
 
-1. Auth + roles, registration, teams, QR check-in, admin live counters
-2. Volunteer shifts, duty check-in, 2-hour break timer with alerts
-3. Investigator assignments, scoring, leaderboard
-4. Custom notifications with scheduling and templates
-5. Submissions portal, reports/export, offline scanner mode
+1. Role screens: participant, scanner, investigator/judge and admin.
+2. Registration import UI, team invites and pass issuance screens.
+3. Push subscription UI and notification composer.
+4. Reports/export screens and certificate generation.
+5. Staging load test, venue Wi-Fi rehearsal, backup/restore rehearsal.
